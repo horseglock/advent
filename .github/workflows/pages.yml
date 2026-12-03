@@ -1,0 +1,66 @@
+name: Deploy to GitHub Pages
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Decode base64-stored binary assets and stage the site
+        run: |
+          python3 << 'PY'
+          import base64, shutil
+          from pathlib import Path
+
+          root = Path(".")
+          site = Path("_site")
+          if site.exists():
+              shutil.rmtree(site)
+          site.mkdir()
+
+          skip_parts = {".github", ".git", "_site"}
+          for src in root.rglob("*"):
+              if not src.is_file():
+                  continue
+              if any(part in skip_parts for part in src.parts):
+                  continue
+              if src.name in {"README.md", ".gitignore"}:
+                  continue
+              rel = src.relative_to(root)
+              if src.suffix == ".b64":
+                  dest = site / str(rel)[:-4]
+                  dest.parent.mkdir(parents=True, exist_ok=True)
+                  dest.write_bytes(base64.b64decode(src.read_text().encode("ascii"), validate=True))
+                  print(f"decoded {src} -> {dest} ({dest.stat().st_size} bytes)")
+              else:
+                  dest = site / rel
+                  dest.parent.mkdir(parents=True, exist_ok=True)
+                  shutil.copy2(src, dest)
+                  print(f"copied {src} -> {dest}")
+          PY
+
+      - uses: actions/configure-pages@v5
+
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: _site
+
+      - id: deployment
+        uses: actions/deploy-pages@v4
